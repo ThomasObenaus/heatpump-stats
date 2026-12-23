@@ -198,6 +198,50 @@
         },
         "overrides": []
       }
+    },
+    {
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 12 },
+      "id": 6,
+      "description": "Age of the last successful InfluxDB backup (heartbeat written by the influx-backup service). Green < 26 h, orange < 50 h, red otherwise.",
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "influxdb", "uid": "${DS_INFLUXDB}" },
+          "query": "import \"array\"\n\n// age in seconds of the last backup heartbeat; 30 d sentinel when none exists\nlast_backup = from(bucket: \"${bucket}\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"backup_status\" and r[\"_field\"] == \"success\")\n  |> last()\n  |> map(fn: (r) => ({_time: r._time, _value: float(v: uint(v: now()) - uint(v: r._time)) / 1000000000.0}))\n\nunion(tables: [last_backup, array.from(rows: [{_time: now(), _value: 2592000.0}])])\n  |> group()\n  |> min()",
+          "refId": "A"
+        }
+      ],
+      "title": "Last Successful Backup",
+      "type": "stat",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "decimals": 1,
+          "mappings": [
+            { "options": { "from": 2592000, "to": 1000000000000, "result": { "color": "red", "index": 0, "text": "never / > 30 d" } }, "type": "range" }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 93600 },
+              { "color": "red", "value": 180000 }
+            ]
+          }
+        },
+        "overrides": []
+      }
     }
   ],
   "refresh": "1m",

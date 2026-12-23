@@ -32,3 +32,6 @@ heatpump_stats.db
 REVIEW.md
 
 backend/heatpump_stats.egg-info/
+
+# local InfluxDB backup target (docker-compose.local.yml, profile "backup")
+cmd/local-setup/.backup-target/
