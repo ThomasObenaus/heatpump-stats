@@ -31,6 +31,9 @@ A new compose service `influx-backup` uses `influxdb:2.7-alpine` only for its bu
 ### D2: Script inlined in the compose file, installed at container start
 The entrypoint (`/bin/sh -c`) writes the backup script to `/usr/local/bin/influx-backup.sh`, writes a crontab line `0 3 * * * /usr/local/bin/influx-backup.sh > /proc/1/fd/1 2>&1`, and starts `crond -f`. Script output thus appears in the container log (Portainer). Installing the script as a file allows manual runs via `docker exec influx-backup influx-backup.sh` for testing.
 - Compose `$` must be escaped as `$$` inside the inline script.
+- busybox `crond` starts jobs with an empty environment, so the entrypoint persists the needed variables (`TZ`, `INFLUX_*`, `INFLUXDB_BUCKET_RAW`) to a root-only env file that the script sources.
+- The service uses `init: true`: `crond` as PID 1 ignores SIGTERM (10 s kill on every stop); with Docker's init as PID 1 the container stops immediately and `/proc/1/fd/1` still is the container log.
+- The schedule can be overridden with `BACKUP_SCHEDULE` (default `0 3 * * *`), mainly for testing.
 - *Alternative:* bind-mounting a script file from the repo — rejected: Portainer git stacks don't reliably support relative bind mounts; the inline form keeps the stack self-contained.
 - *Alternative:* `sleep 86400` loop — rejected: drifts with restarts and cannot hit a fixed time of day.
 
@@ -67,19 +70,23 @@ Stored in the raw bucket so the existing Grafana datasource/`${bucket}` variable
 ### D6: Grafana stat panel "Last successful backup"
 Added to `system-health.json`. Flux:
 ```
-from(bucket: "${bucket}")
+import "array"
+last_backup = from(bucket: "${bucket}")
   |> range(start: -30d)
   |> filter(fn: (r) => r._measurement == "backup_status" and r._field == "success")
   |> last()
   |> map(fn: (r) => ({ _time: r._time, _value: float(v: uint(v: now()) - uint(v: r._time)) / 1000000000.0 }))
+union(tables: [last_backup, array.from(rows: [{_time: now(), _value: 2592000.0}])])
+  |> group()
+  |> min()
 ```
-Unit `s` (Grafana renders as human-readable duration), thresholds: base green, 93600 s (26 h) orange, 180000 s (50 h) red. "No value" mapped to red text "never / > 30d". The query uses a fixed range independent of the dashboard time picker.
+Unit `dtdurations` with `decimals: 1` (e.g. "1 day, 6 hours"), thresholds: base green, 93600 s (26 h) orange, 180000 s (50 h) red. A Grafana "no data" result would be colored with the base (green) threshold, so the query unions a 30-day sentinel instead; a range value mapping (≥ 30 d) renders it as red "never / > 30 d". The query uses a fixed range independent of the dashboard time picker.
 
 ### D7: Local setup via compose profile
 `docker-compose.local.yml` gets the same service under `profiles: ["backup"]`, using a plain local bind/volume (`./.backup-target`, gitignored) instead of CIFS, so the flow and the Grafana panel can be tested without a NAS (`docker compose --profile backup up`, then `docker exec ... influx-backup.sh`).
 
 ### D8: Restore procedure (documented, not automated)
-Restore into a fresh InfluxDB: start a new `influxdb:2.7` container **without** `DOCKER_INFLUXDB_INIT_*` setup env (or with setup and a temporary token), copy `latest/` into it, run `influx restore --full <dir>`. `--full` restores all buckets, users and tokens, so afterwards the original `INFLUXDB_TOKEN` is valid again and the rest of the stack works unchanged. Documented in `Docker.md`.
+Restore into a freshly deployed stack: stop collector/backend, then run `influx restore --full /backup/influxdb/latest` inside the running `influx-backup` container, which already has the share mounted and the token configured, over the network against `influxdb`. Copying the files into the InfluxDB container is avoided because `influx backup` writes root-only (0600) files. `--full` restores all buckets, users and tokens, so afterwards the original `INFLUXDB_TOKEN` is valid again (verified even when the fresh instance was set up with a different token) and the rest of the stack works unchanged. Documented in `Docker.md`.
 
 ## Risks / Trade-offs
 
