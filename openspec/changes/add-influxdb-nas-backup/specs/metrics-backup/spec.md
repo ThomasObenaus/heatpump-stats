@@ -20,15 +20,24 @@ The system SHALL create a full backup of the InfluxDB metric data once per day a
 - **THEN** the backup runs as scheduled
 
 ### Requirement: Backup stored on network share
-The system SHALL store the backup on an SMB network share configured through environment variables (host/share path, username, password). Credentials MUST NOT be stored in the repository.
+The system SHALL store the backup in a target folder that the host provides as a mounted NAS share; the folder path inside the Docker host is configurable via an environment variable. NAS credentials MUST NOT be stored in the repository or in the stack configuration.
 
 #### Scenario: Backup written to NAS
 - **WHEN** a backup completes successfully
-- **THEN** the backup files are present in the `influxdb/latest/` folder of the configured share
+- **THEN** the backup files are present in the `influxdb/latest/` folder of the NAS share
 
-#### Scenario: Credentials supplied via environment
-- **WHEN** the stack is deployed with NAS credentials set as environment variables
-- **THEN** the share is mounted using these credentials and no credential appears in committed files
+#### Scenario: No credentials in the stack
+- **WHEN** the stack is deployed with the NAS share mounted by the host
+- **THEN** the stack only needs the target folder path and no NAS credential appears in committed files or stack environment variables
+
+### Requirement: Missing backup target detected
+A backup run SHALL only write to the target folder if it contains a marker file identifying it as the NAS backup target. Without the marker, the run MUST fail without writing backup files or a heartbeat.
+
+#### Scenario: NAS share not mounted
+- **GIVEN** the NAS share is not mounted on the host, so the target folder is an empty local directory
+- **WHEN** a backup run starts
+- **THEN** the run fails with an error in the backup service log
+- **AND** no backup files and no heartbeat are written
 
 ### Requirement: Single complete current backup
 The share SHALL contain exactly one current backup in `influxdb/latest/`. It MUST only be replaced after a new backup completed successfully, and MUST never contain a mix of files from different backup runs.

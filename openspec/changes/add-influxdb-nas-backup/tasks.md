@@ -6,6 +6,7 @@
 - [x] 1.2 Implement the backup script: stage into `influxdb/.incoming`, swap to `influxdb/latest` via `.previous`, log start/end/size, exit non-zero on failure (design D4). Verify: `docker exec <container> influx-backup.sh` twice produces a `latest/` containing only the second run's files and no `.incoming`/`.previous` leftovers.
 - [x] 1.3 Verify failure handling: stop `influxdb`, run the script manually, and confirm it exits non-zero, logs the error to the container log, and leaves `latest/` unchanged.
 - [x] 1.4 Verify scheduling and timezone: check `date` inside the container honours `TZ`; if `tzdata` is missing, apply the mitigation from design (mount `/etc/localtime:ro`) and confirm cron would fire at 03:00 local time (e.g. temporarily set the crontab to the next minute and observe a run in `docker logs`).
+- [x] 1.5 Guard against a missing NAS mount: the script fails before writing anything unless `/backup/.nas-backup-target` exists (design D3a). Verify: without the marker a run exits non-zero, logs the reason, writes no files and no heartbeat; with the marker it succeeds.
 
 ## 2. Heartbeat and Grafana panel
 
@@ -14,8 +15,8 @@
 
 ## 3. Production stack with NAS
 
-- [x] 3.1 Add the `influx-backup` service and the CIFS `nas_backup` volume (`NAS_BACKUP_SHARE`, `NAS_BACKUP_USER`, `NAS_BACKUP_PASSWORD`) to `cmd/local-setup/docker-compose.prod.yml` (design D3), reusing the same inline entrypoint as the local file. Verify: `docker compose -f cmd/local-setup/docker-compose.prod.yml config` succeeds with the variables set, and no credential value appears in any committed file (`git grep` for the password placeholder).
-- [x] 3.2 Add the three `NAS_BACKUP_*` variables (placeholder values) to `cmd/local-setup/.env.example` and `.env.docker.example`, and document them in the "Available Environment Variables" and Portainer sections of `Docker.md`, including the `cifs-utils` host prerequisite, the "recreate volume after credential change" note and the recommendation to schedule NAS snapshots after 03:00. Verify: the documented variables match the names used in the compose files.
+- [x] 3.1 Replace the CIFS volume in `cmd/local-setup/docker-compose.prod.yml` with a bind mount `${NAS_BACKUP_PATH:-/mnt/nas-backup}:/backup` (design D3), keeping the inline entrypoint identical to the local file. Verify: `docker compose -f cmd/local-setup/docker-compose.prod.yml config` succeeds without any NAS credential variables, and a run of the prod service against a bind-mounted folder with marker produces `influxdb/latest/`.
+- [x] 3.2 Replace the `NAS_BACKUP_SHARE/USER/PASSWORD` variables with `NAS_BACKUP_PATH` in `.env.docker.example` and `Docker.md`, and document the Proxmox setup (host `cifs-utils` + fstab mount with `uid=100000,gid=100000`, `pct set -mp0`, marker file) and the NAS snapshot timing. Verify: the documented variables match the compose files and no NAS credential variable remains (`git grep NAS_BACKUP_PASSWORD`).
 
 ## 4. Restore runbook
 
@@ -23,4 +24,4 @@
 
 ## 5. Rollout verification
 
-- [ ] 5.1 Deploy to production per the design's migration plan (install `cifs-utils` on the VM, set Portainer env vars, rebuild/push the Grafana image via `make docker.build docker.push`, redeploy the stack). Verify: a manual `docker exec influx-backup influx-backup.sh` creates `influxdb/latest/` on the NAS and the Grafana panel turns green; after the next 03:00 the panel shows an age < 24 h.
+- [ ] 5.1 Deploy to production per the design's migration plan (Proxmox host mount + `mp0` + marker file, rebuild/push the Grafana image via `make docker.build docker.push`, redeploy the stack). Verify: a manual `docker exec influx-backup influx-backup.sh` creates `influxdb/latest/` on the NAS and the Grafana panel turns green; after the next 03:00 the panel shows an age < 24 h.

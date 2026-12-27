@@ -2,8 +2,8 @@
 
 ## Context
 
-- Production runs `cmd/local-setup/docker-compose.prod.yml` as a Portainer stack inside a Proxmox VM. InfluxDB 2.7 (`influxdb` service, volumes `influxdb_data`/`influxdb_config`) is reachable in the stack network at `http://influxdb:8086`; the stack already has the operator token in `INFLUXDB_TOKEN`.
-- No VM-level backup exists, so this is the only copy of the data outside the laptop.
+- Production runs `cmd/local-setup/docker-compose.prod.yml` as a Portainer stack inside an **unprivileged Proxmox LXC container**. InfluxDB 2.7 (`influxdb` service, volumes `influxdb_data`/`influxdb_config`) is reachable in the stack network at `http://influxdb:8086`; the stack already has the operator token in `INFLUXDB_TOKEN`.
+- No Proxmox-level backup exists, so this is the only copy of the data outside the laptop.
 - The NAS exposes the target folder via SMB and handles versioning (snapshots) itself.
 - Grafana dashboards are provisioned from `cmd/local-setup/grafana/provisioning/dashboards/` (baked into the `heatpump-stats-grafana` image) and query the raw bucket via the `${bucket}` variable using Flux.
 
@@ -24,8 +24,8 @@ Requirements: see `specs/metrics-backup/spec.md`.
 
 ### D1: Sidecar service based on the official `influxdb:2.7-alpine` image
 A new compose service `influx-backup` uses `influxdb:2.7-alpine` only for its bundled `influx` CLI and busybox `crond`; it does not run `influxd`. It talks to the existing InfluxDB over the network (`influx backup --host http://influxdb:8086 --token $INFLUXDB_TOKEN`), so it never touches the InfluxDB volumes directly.
-- *Alternative:* cron on the VM host using `docker exec` — rejected: lives outside the repo/Portainer and is lost on VM rebuild.
-- *Alternative:* Proxmox `vzdump` — rejected for now: coarse restore (whole VM), crash-consistent only.
+- *Alternative:* cron in the LXC using `docker exec` — rejected: lives outside the repo/Portainer and is lost on container rebuild.
+- *Alternative:* Proxmox `vzdump` — rejected for now: coarse restore (whole container), crash-consistent only.
 - *Alternative:* custom `thobe/heatpump-stats-backup` image — rejected: would require additions to `cmd/build/docker.mk` and the push pipeline for a few lines of shell.
 
 ### D2: Script inlined in the compose file, installed at container start
@@ -37,19 +37,20 @@ The entrypoint (`/bin/sh -c`) writes the backup script to `/usr/local/bin/influx
 - *Alternative:* bind-mounting a script file from the repo — rejected: Portainer git stacks don't reliably support relative bind mounts; the inline form keeps the stack self-contained.
 - *Alternative:* `sleep 86400` loop — rejected: drifts with restarts and cannot hit a fixed time of day.
 
-### D3: SMB share as a Docker CIFS volume
-```yaml
-volumes:
-  nas_backup:
-    driver: local
-    driver_opts:
-      type: cifs
-      device: "${NAS_BACKUP_SHARE}"          # e.g. //nas.local/backup/heatpump-stats
-      o: "username=${NAS_BACKUP_USER},password=${NAS_BACKUP_PASSWORD},uid=0,gid=0,vers=3.0"
+### D3: NAS share mounted on the Proxmox host, passed in via bind mounts
 ```
-Mounted at `/backup` in the sidecar. Credentials live only in Portainer env vars / local `.env` files (gitignored).
-- Requires `cifs-utils` on the Docker host (the VM), because the mount is performed by the host's Docker daemon.
-- Docker evaluates `driver_opts` only when the volume is first created; changing credentials requires removing the volume (`docker volume rm heatpump-stats_nas_backup`) before redeploying.
+NAS --cifs--> Proxmox host /mnt/nas-heatpump --pct mp0--> LXC /mnt/nas-backup --bind--> influx-backup /backup
+```
+The Docker host is an unprivileged LXC container. The kernel allows CIFS mounts only with `CAP_SYS_ADMIN` in the initial user namespace, so neither a Docker CIFS volume nor a manual `mount -t cifs` works inside it (verified: `mount error(1): Operation not permitted`). Therefore:
+- The Proxmox host mounts the share via `/etc/fstab` (credentials file on the host, `uid=100000,gid=100000` so that root inside the unprivileged container owns the files).
+- `pct set <CTID> -mp0 /mnt/nas-heatpump,mp=/mnt/nas-backup` exposes it to the LXC.
+- The compose service bind-mounts `${NAS_BACKUP_PATH:-/mnt/nas-backup}:/backup`. The stack holds no NAS credentials.
+- *Alternative:* Docker CIFS volume (`driver_opts type=cifs`) — rejected: impossible in an unprivileged LXC (was the original design).
+- *Alternative:* upload via `smbclient` from the sidecar — rejected: needs a custom image or package install at start, and the safe swap would have to be scripted as remote SMB operations.
+- *Alternative:* privileged LXC — rejected: requires converting the container and weakens isolation.
+
+### D3a: Marker file guards against a missing mount
+If the host mount is missing (NAS down at boot, `nofail`, mount appearing only after the LXC started — bind mounts do not propagate later mounts), `/backup` is an empty local directory and backups would silently land on the local disk while the panel stays green. The script therefore requires the marker file `/backup/.nas-backup-target`, created once on the NAS share; without it the run fails before writing anything (no heartbeat → panel turns orange/red).
 
 ### D4: Stage-then-swap to keep `latest/` complete
 Per run:
@@ -83,7 +84,7 @@ union(tables: [last_backup, array.from(rows: [{_time: now(), _value: 2592000.0}]
 Unit `dtdurations` with `decimals: 1` (e.g. "1 day, 6 hours"), thresholds: base green, 93600 s (26 h) orange, 180000 s (50 h) red. A Grafana "no data" result would be colored with the base (green) threshold, so the query unions a 30-day sentinel instead; a range value mapping (≥ 30 d) renders it as red "never / > 30 d". The query uses a fixed range independent of the dashboard time picker.
 
 ### D7: Local setup via compose profile
-`docker-compose.local.yml` gets the same service under `profiles: ["backup"]`, using a plain local bind/volume (`./.backup-target`, gitignored) instead of CIFS, so the flow and the Grafana panel can be tested without a NAS (`docker compose --profile backup up`, then `docker exec ... influx-backup.sh`).
+`docker-compose.local.yml` gets the same service under `profiles: ["backup"]`, using a plain local bind/volume (`./.backup-target`, gitignored) instead of the NAS, so the flow and the Grafana panel can be tested without a NAS (`docker compose --profile backup up`, then `docker exec ... influx-backup.sh`).
 
 ### D8: Restore procedure (documented, not automated)
 Restore into a freshly deployed stack: stop collector/backend, then run `influx restore --full /backup/influxdb/latest` inside the running `influx-backup` container, which already has the share mounted and the token configured, over the network against `influxdb`. Copying the files into the InfluxDB container is avoided because `influx backup` writes root-only (0600) files. `--full` restores all buckets, users and tokens, so afterwards the original `INFLUXDB_TOKEN` is valid again (verified even when the fresh instance was set up with a different token) and the rest of the stack works unchanged. Documented in `Docker.md`.
@@ -91,7 +92,8 @@ Restore into a freshly deployed stack: stop collector/backend, then run `influx 
 ## Risks / Trade-offs
 
 - [busybox `crond` uses the container's timezone; Alpine without `tzdata` ignores `TZ` → runs at 03:00 UTC] → Pass `TZ` and verify at implementation; if `tzdata` is missing, mount `/etc/localtime:ro` from the host, or accept/document UTC.
-- [`cifs-utils` missing on VM → stack fails to start the sidecar] → Documented prerequisite; only the sidecar is affected, InfluxDB/collector keep running.
+- [Host CIFS mount missing or not visible in the LXC] → Marker file guard (D3a): run fails, no heartbeat, Grafana panel turns orange/red.
+- [Setup spans three layers (Proxmox host, LXC, stack)] → Step-by-step instructions in `Docker.md`.
 - [NAS unreachable at 03:00 / volume mount stale] → Run fails, `latest/` unchanged, no heartbeat → Grafana panel turns orange/red.
 - [NAS snapshot taken during the swap window captures `latest/` missing] → Ask user to schedule NAS snapshots after the backup (e.g. ≥ 04:00); previous NAS versions remain valid.
 - [Backup holds the operator token and all data unencrypted on the NAS] → Accepted; the share should be restricted to the backup user.
@@ -100,10 +102,10 @@ Restore into a freshly deployed stack: stop collector/backend, then run `influx 
 
 ## Migration Plan
 
-1. Install `cifs-utils` on the VM; create the target folder and a backup user on the NAS.
-2. Add `NAS_BACKUP_SHARE`, `NAS_BACKUP_USER`, `NAS_BACKUP_PASSWORD` to the Portainer stack env.
+1. Create the target folder and a backup user on the NAS.
+2. On the Proxmox host: install `cifs-utils`, mount the share via fstab, add it to the LXC as `mp0`, create the marker file; optionally set `NAS_BACKUP_PATH` in the Portainer stack env.
 3. Build/push the Grafana image (dashboard change), redeploy the stack.
 4. Trigger a manual run (`docker exec influx-backup influx-backup.sh`), verify `latest/` on the NAS and the Grafana panel.
 5. Perform one test restore into a throwaway container.
 
-Rollback: remove the `influx-backup` service and `nas_backup` volume from the stack; no data or schema changes to revert (the `backup_status` measurement can stay).
+Rollback: remove the `influx-backup` service from the stack (and optionally `mp0` / the fstab entry); no data or schema changes to revert (the `backup_status` measurement can stay).
