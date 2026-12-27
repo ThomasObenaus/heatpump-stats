@@ -46,7 +46,7 @@ The new methods use the InfluxDB client directly rather than `_write`/`_query`. 
 ### D4: Existence checks in the service (read, then write)
 `add` and `update_price` first list the entries to decide between 409/404 and writing.
 - This is not atomic, which is acceptable for a single-user app. The worst case of a race is the same as an overwrite.
-- Listing reads all entries with `range(start: 0)`. There will only ever be a handful of entries.
+- Listing reads all entries with `range(start: 0, stop: 2200-01-01T00:00:00Z)`. The explicit stop is needed because `range()` otherwise ends at `now()`, which would hide future-dated prices. There will only ever be a handful of entries.
 
 ### D5: API shape and validation via Pydantic
 - `GET /api/tariffs` → `List[TariffResponse]`

@@ -1,5 +1,5 @@
 import pytest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from heatpump_stats.adapters.influxdb import InfluxDBAdapter
@@ -9,6 +9,7 @@ from heatpump_stats.domain.metrics import (
     SystemStatus,
     CircuitData,
 )
+from heatpump_stats.domain.tariff import Tariff, TariffStorageError
 
 
 class TestInfluxDBAdapter:
@@ -1173,3 +1174,86 @@ class TestInfluxDBAdapter:
         assert len(result) == 1
         expected_cop = 42.987654321 / 10.123456789
         assert result[0]["cop"] == pytest.approx(expected_cop, rel=1e-9)
+
+
+class TestInfluxDBAdapterTariffs:
+    @pytest.fixture
+    def mock_client(self):
+        with patch("heatpump_stats.adapters.influxdb.InfluxDBClientAsync") as MockClient:
+            client = MagicMock()
+            write_api = MagicMock()
+            write_api.write = AsyncMock()
+            client.write_api = MagicMock(return_value=write_api)
+            query_api = MagicMock()
+            query_api.query = AsyncMock()
+            client.query_api = MagicMock(return_value=query_api)
+            MockClient.return_value = client
+            yield client
+
+    @pytest.fixture
+    def adapter(self, mock_client):
+        return InfluxDBAdapter(
+            url="http://localhost:8086",
+            token="test_token",
+            org="test_org",
+            bucket_raw="test_bucket",
+            bucket_downsampled="test_bucket_downsampled",
+            timezone_name="Europe/Berlin",
+        )
+
+    @staticmethod
+    def _record(time_utc: datetime, value: float):
+        record = MagicMock()
+        record.get_time.return_value = time_utc
+        record.get_value.return_value = value
+        return record
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "valid_from, expected_utc",
+        [
+            (date(2026, 3, 4), datetime(2026, 3, 3, 23, 0, tzinfo=timezone.utc)),  # CET, UTC+1
+            (date(2026, 7, 1), datetime(2026, 6, 30, 22, 0, tzinfo=timezone.utc)),  # CEST, UTC+2
+        ],
+    )
+    async def test_save_tariff_writes_local_midnight_in_utc(self, adapter, mock_client, valid_from, expected_utc):
+        await adapter.save_tariff(Tariff(valid_from=valid_from, price_ct_per_kwh=26.57))
+
+        call_kwargs = mock_client.write_api.return_value.write.call_args.kwargs
+        assert call_kwargs["bucket"] == "test_bucket"
+        line = call_kwargs["record"][0].to_line_protocol()
+        expected_ns = int(expected_utc.timestamp()) * 1_000_000_000
+        assert line == f"electricity_tariff price_ct_per_kwh=26.57 {expected_ns}"
+
+    @pytest.mark.asyncio
+    async def test_list_tariffs_returns_local_dates_sorted(self, adapter, mock_client):
+        table = MagicMock()
+        table.records = [
+            self._record(datetime(2026, 6, 30, 22, 0, tzinfo=timezone.utc), 30.0),
+            self._record(datetime(2026, 3, 3, 23, 0, tzinfo=timezone.utc), 26.57),
+        ]
+        mock_client.query_api.return_value.query.return_value = [table]
+
+        result = await adapter.list_tariffs()
+
+        assert result == [
+            Tariff(valid_from=date(2026, 3, 4), price_ct_per_kwh=26.57),
+            Tariff(valid_from=date(2026, 7, 1), price_ct_per_kwh=30.0),
+        ]
+        query = mock_client.query_api.return_value.query.call_args.kwargs["query"]
+        assert "range(start: 0, stop: 2200-01-01T00:00:00Z)" in query
+        assert 'r["_measurement"] == "electricity_tariff"' in query
+
+    @pytest.mark.asyncio
+    async def test_list_tariffs_raises_storage_error(self, adapter, mock_client):
+        mock_client.query_api.return_value.query.side_effect = Exception("connection refused")
+
+        with pytest.raises(TariffStorageError):
+            await adapter.list_tariffs()
+
+    @pytest.mark.asyncio
+    async def test_save_tariff_raises_storage_error(self, adapter, mock_client):
+        mock_client.write_api.return_value.write.side_effect = Exception("connection refused")
+
+        with pytest.raises(TariffStorageError):
+            await adapter.save_tariff(Tariff(valid_from=date(2026, 3, 4), price_ct_per_kwh=26.57))

@@ -67,7 +67,7 @@ make docker.prod.down
 | COLLECTOR_MODE              | Mode for the collector daemon                                   | -             | collector                                   |
 | NAS_BACKUP_PATH             | Folder on the Docker host where the NAS share is mounted        | `/mnt/nas-backup` | influx-backup (prod)                    |
 | BACKUP_SCHEDULE             | Cron expression for the backup                                  | `0 3 * * 0`   | influx-backup                               |
-| TZ                          | Timezone used for the backup schedule                           | Europe/Berlin | influx-backup                               |
+| TZ                          | Timezone for the backup schedule and electricity price dates; must match the `timezone` variable of the Grafana overview dashboard | Europe/Berlin | influx-backup, backend                      |
 
 ### Local Setup
 

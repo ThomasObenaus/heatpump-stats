@@ -6,6 +6,7 @@ from jose import JWTError, jwt
 from heatpump_stats.config import settings
 from heatpump_stats.entrypoints.api import schemas
 from heatpump_stats.services.reporting import ReportingService
+from heatpump_stats.services.tariffs import TariffService
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 
@@ -36,3 +37,7 @@ async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)]):
 
 def get_reporting_service(request: Request) -> ReportingService:
     return request.app.state.reporting_service
+
+
+def get_tariff_service(request: Request) -> TariffService:
+    return request.app.state.tariff_service

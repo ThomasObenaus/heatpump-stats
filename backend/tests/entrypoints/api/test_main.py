@@ -33,6 +33,7 @@ async def test_lifespan():
                 org=settings.INFLUXDB_ORG,
                 bucket_raw=settings.INFLUXDB_BUCKET_RAW,
                 bucket_downsampled=settings.INFLUXDB_BUCKET_DOWNSAMPLED,
+                timezone_name=settings.TZ,
             )
             mock_sqlite_cls.assert_called_once_with(db_path=settings.SQLITE_DB_PATH)
 
@@ -42,6 +43,7 @@ async def test_lifespan():
             )
 
             assert app.state.reporting_service == mock_service
+            assert app.state.tariff_service.repository == mock_influx
 
         # Verify cleanup
         mock_influx.close.assert_called_once()

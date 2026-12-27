@@ -55,3 +55,8 @@ export interface ChangelogEntry {
 export interface CreateNoteRequest {
   message: string;
 }
+
+export interface Tariff {
+  valid_from: string; // ISO date (YYYY-MM-DD)
+  price_ct_per_kwh: number;
+}
