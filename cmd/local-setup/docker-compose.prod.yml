@@ -95,7 +95,7 @@ services:
     restart: unless-stopped
 
   # Daily InfluxDB backup (03:00, TZ) to the NAS share mounted at NAS_BACKUP_PATH on the Docker host.
-  # The folder must contain the marker file .nas-backup-target (see Docker.md "Backup").
+  # The folder must contain the marker file .nas-backup-target (see Backup.md).
   # Trigger a run manually: docker exec influx-backup influx-backup.sh
   # Keep the inline script in sync with docker-compose.local.yml ("$$" escapes "$" for compose).
   influx-backup:
