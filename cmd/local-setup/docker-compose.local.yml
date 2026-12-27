@@ -98,6 +98,78 @@ services:
       - INFLUXDB_BUCKET_RAW=${INFLUXDB_BUCKET_RAW}
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
 
+  # Daily InfluxDB backup. Opt-in for local testing: docker compose --profile backup up -d
+  # Writes to ./.backup-target instead of the NAS share used in production.
+  # Trigger a run manually: docker compose exec influx-backup influx-backup.sh
+  # Keep the inline script in sync with docker-compose.prod.yml ("$$" escapes "$" for compose).
+  influx-backup:
+    image: influxdb:2.7-alpine
+    profiles: ["backup"]
+    init: true
+    depends_on:
+      - influxdb
+    volumes:
+      - ./.backup-target:/backup
+    environment:
+      - TZ=${TZ:-Europe/Berlin}
+      - BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 3 * * *}
+      - INFLUX_HOST=http://influxdb:8086
+      - INFLUX_TOKEN=${INFLUXDB_TOKEN}
+      - INFLUX_ORG=${INFLUXDB_ORG}
+      - INFLUXDB_BUCKET_RAW=${INFLUXDB_BUCKET_RAW}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        # crond starts jobs with an empty environment, so persist what the script needs
+        export -p | grep -E '^export (TZ|INFLUX_HOST|INFLUX_TOKEN|INFLUX_ORG|INFLUXDB_BUCKET_RAW)=' > /etc/influx-backup.env
+        chmod 600 /etc/influx-backup.env
+        cat > /usr/local/bin/influx-backup.sh <<'EOF'
+        #!/bin/sh
+        set -u
+        . /etc/influx-backup.env
+        BASE=/backup/influxdb
+        INCOMING="$$BASE/.incoming"
+        LATEST="$$BASE/latest"
+        PREVIOUS="$$BASE/.previous"
+        log() { echo "$$(date '+%Y-%m-%dT%H:%M:%S%z') [influx-backup] $$*"; }
+        fail() { log "ERROR: $$*"; exit 1; }
+
+        START=$$(date +%s)
+        log "starting backup of $$INFLUX_HOST"
+        # an unmounted NAS share would otherwise silently fill the local disk
+        [ -f /backup/.nas-backup-target ] || fail "marker /backup/.nas-backup-target missing - is the NAS share mounted?"
+        mkdir -p "$$BASE" || fail "cannot create $$BASE"
+        # heal an interrupted swap from a previous run
+        if [ ! -d "$$LATEST" ] && [ -d "$$PREVIOUS" ]; then mv "$$PREVIOUS" "$$LATEST" || fail "cannot restore $$PREVIOUS"; fi
+        rm -rf "$$INCOMING" "$$PREVIOUS" && mkdir -p "$$INCOMING" || fail "cannot prepare $$INCOMING"
+
+        if ! influx backup "$$INCOMING"; then
+          rm -rf "$$INCOMING"
+          fail "influx backup failed, keeping previous backup"
+        fi
+
+        if [ -d "$$LATEST" ]; then mv "$$LATEST" "$$PREVIOUS" || fail "cannot move $$LATEST aside"; fi
+        if ! mv "$$INCOMING" "$$LATEST"; then
+          [ -d "$$PREVIOUS" ] && mv "$$PREVIOUS" "$$LATEST"
+          fail "cannot activate new backup, keeping previous backup"
+        fi
+        rm -rf "$$PREVIOUS"
+
+        SIZE=$$(du -sb "$$LATEST" | cut -f1)
+        DURATION=$$(( $$(date +%s) - START ))
+        log "backup stored in $$LATEST ($$SIZE bytes, $$DURATION s)"
+        influx write --bucket "$$INFLUXDB_BUCKET_RAW" --precision s \
+          "backup_status,target=nas success=1i,size_bytes=$${SIZE}i,duration_s=$${DURATION}i $$(date +%s)" \
+          || fail "backup stored, but writing the heartbeat failed"
+        log "heartbeat written"
+        EOF
+        chmod 700 /usr/local/bin/influx-backup.sh
+        echo "$$BACKUP_SCHEDULE /usr/local/bin/influx-backup.sh > /proc/1/fd/1 2>&1" > /etc/crontabs/root
+        echo "influx-backup scheduled: $$BACKUP_SCHEDULE ($$TZ)"
+        exec crond -f -l 8
+    restart: unless-stopped
+
 volumes:
   influxdb_data:
   influxdb_config:
