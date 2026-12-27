@@ -38,6 +38,8 @@ services:
       - INFLUXDB_ADMIN_PASSWORD=${INFLUXDB_ADMIN_PASSWORD}
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
       - SQLITE_DB_PATH=${SQLITE_DB_PATH}
+      # Must match the "timezone" variable of the Grafana overview dashboard (electricity price boundaries).
+      - TZ=${TZ:-Europe/Berlin}
     restart: unless-stopped
 
   collector:

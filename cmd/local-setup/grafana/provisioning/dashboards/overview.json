@@ -909,7 +909,7 @@
         "type": "influxdb",
         "uid": "${DS_INFLUXDB}"
       },
-      "description": "The average cost per month. It is calculated based on the current amount of energy consumed this current year so far.",
+      "description": "This year's electricity cost so far divided by the number of months elapsed this year (the current month counts as started). Prices are taken from the price history on the Settings page of the HeatPump Stats app. Shows no value if a day with consumption has no price.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -967,11 +967,11 @@
             "type": "influxdb",
             "uid": "${DS_INFLUXDB}"
           },
-          "query": "import \"date\"\n\nfrom(bucket: \"${bucket}\")\n  |> range(start: date.truncate(t: now(), unit: 1y))\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power_meter\")\n  |> filter(fn: (r) => r[\"_field\"] == \"power_watts\")\n  |> integral(unit: 1h)\n  |> map(fn: (r) => ({ r with _value: r._value / 1000.0 * ${price_per_kwh} / 100.0 / 12.0 }))",
+          "query": "import \"date\"\nimport \"timezone\"\n\noption location = timezone.location(name: \"${timezone}\")\n\nyearStart = date.truncate(t: now(), unit: 1y)\n\nenergy = from(bucket: \"${bucket}\")\n  |> range(start: yearStart)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power_meter\" and r[\"_field\"] == \"power_watts\")\n  |> aggregateWindow(every: 1d, fn: (tables=<-, column) => tables |> integral(unit: 1h, column: column), timeSrc: \"_start\", createEmpty: false)\n  |> map(fn: (r) => ({_time: r._time, _field: \"kwh\", _value: r._value / 1000.0}))\n\n// All prices up to now, so that a price set before this year still applies.\nprices = from(bucket: \"${bucket}\")\n  |> range(start: 0)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"electricity_tariff\" and r[\"_field\"] == \"price_ct_per_kwh\")\n  |> map(fn: (r) => ({_time: r._time, _field: \"price\", _value: r._value}))\n\nunion(tables: [energy, prices])\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> sort(columns: [\"_time\"])\n  |> fill(column: \"price\", usePrevious: true)\n  |> filter(fn: (r) => exists r.kwh)\n  |> reduce(\n    identity: {cost: 0.0, missing: 0},\n    fn: (r, accumulator) => ({\n      cost: accumulator.cost + (if exists r.price then r.kwh * r.price / 100.0 else 0.0),\n      missing: accumulator.missing + (if exists r.price or r.kwh <= 0.0 then 0 else 1),\n    }),\n  )\n  // A day with energy but without a valid price must not be priced as free: show no value instead.\n  |> filter(fn: (r) => r.missing == 0)\n  |> map(fn: (r) => ({_value: r.cost / float(v: date.month(t: now()))}))",
           "refId": "A"
         }
       ],
-      "title": "Average Monthly Cost Cost (€)",
+      "title": "Average Monthly Cost (€)",
       "type": "stat"
     },
     {
@@ -1048,7 +1048,7 @@
         "type": "influxdb",
         "uid": "${DS_INFLUXDB}"
       },
-      "description": "Estimated electricity cost this year (0.40 €/kWh).",
+      "description": "Electricity cost this year so far. Each day's energy is priced with the electricity price valid on that day (managed on the Settings page of the HeatPump Stats app). Shows no value if a day with consumption has no price.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1106,7 +1106,7 @@
             "type": "influxdb",
             "uid": "${DS_INFLUXDB}"
           },
-          "query": "import \"date\"\n\nfrom(bucket: \"${bucket}\")\n  |> range(start: date.truncate(t: now(), unit: 1y))\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power_meter\")\n  |> filter(fn: (r) => r[\"_field\"] == \"power_watts\")\n  |> integral(unit: 1h)\n  |> map(fn: (r) => ({ r with _value: r._value / 1000.0 * ${price_per_kwh} / 100.0 }))",
+          "query": "import \"date\"\nimport \"timezone\"\n\noption location = timezone.location(name: \"${timezone}\")\n\nyearStart = date.truncate(t: now(), unit: 1y)\n\nenergy = from(bucket: \"${bucket}\")\n  |> range(start: yearStart)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power_meter\" and r[\"_field\"] == \"power_watts\")\n  |> aggregateWindow(every: 1d, fn: (tables=<-, column) => tables |> integral(unit: 1h, column: column), timeSrc: \"_start\", createEmpty: false)\n  |> map(fn: (r) => ({_time: r._time, _field: \"kwh\", _value: r._value / 1000.0}))\n\n// All prices up to now, so that a price set before this year still applies.\nprices = from(bucket: \"${bucket}\")\n  |> range(start: 0)\n  |> filter(fn: (r) => r[\"_measurement\"] == \"electricity_tariff\" and r[\"_field\"] == \"price_ct_per_kwh\")\n  |> map(fn: (r) => ({_time: r._time, _field: \"price\", _value: r._value}))\n\nunion(tables: [energy, prices])\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> sort(columns: [\"_time\"])\n  |> fill(column: \"price\", usePrevious: true)\n  |> filter(fn: (r) => exists r.kwh)\n  |> reduce(\n    identity: {cost: 0.0, missing: 0},\n    fn: (r, accumulator) => ({\n      cost: accumulator.cost + (if exists r.price then r.kwh * r.price / 100.0 else 0.0),\n      missing: accumulator.missing + (if exists r.price or r.kwh <= 0.0 then 0 else 1),\n    }),\n  )\n  // A day with energy but without a valid price must not be priced as free: show no value instead.\n  |> filter(fn: (r) => r.missing == 0)\n  |> map(fn: (r) => ({_value: r.cost}))",
           "refId": "A"
         }
       ],
@@ -1237,20 +1237,15 @@
       },
       {
         "current": {
-          "text": "35.71",
-          "value": "35.71"
+          "text": "Europe/Berlin",
+          "value": "Europe/Berlin"
         },
-        "label": "Price per kWh (ct/kWh)",
-        "name": "price_per_kwh",
-        "options": [
-          {
-            "selected": true,
-            "text": "35.71",
-            "value": "35.71"
-          }
-        ],
-        "query": "35.71",
-        "type": "textbox"
+        "description": "Local timezone for day and year boundaries of the cost panels. Must match TZ of the backend service.",
+        "hide": 2,
+        "name": "timezone",
+        "query": "Europe/Berlin",
+        "skipUrlSync": true,
+        "type": "constant"
       }
     ]
   },

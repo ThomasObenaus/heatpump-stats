@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,6 +13,8 @@ from heatpump_stats.domain.metrics import (
 )
 from heatpump_stats.entrypoints.api.main import app
 from heatpump_stats.entrypoints.api import dependencies
+from heatpump_stats.domain.tariff import Tariff, TariffStorageError
+from heatpump_stats.services.tariffs import TariffService
 
 client = TestClient(app)
 
@@ -184,3 +186,138 @@ def test_get_changelog_filtering(mock_reporting_service, auth_headers):
 
     assert response.status_code == 200
     mock_reporting_service.get_changelog.assert_called_once_with(limit=50, offset=0, category="note")
+
+
+class InMemoryTariffRepository:
+    def __init__(self, tariffs=None, fail=False):
+        self.tariffs = {t.valid_from: t for t in (tariffs or [])}
+        self.fail = fail
+
+    async def list_tariffs(self):
+        if self.fail:
+            raise TariffStorageError("influx down")
+        return sorted(self.tariffs.values(), key=lambda t: t.valid_from)
+
+    async def save_tariff(self, tariff):
+        if self.fail:
+            raise TariffStorageError("influx down")
+        self.tariffs[tariff.valid_from] = tariff
+
+
+@pytest.fixture
+def tariff_repo():
+    repo = InMemoryTariffRepository(
+        [
+            Tariff(valid_from=date(2026, 3, 4), price_ct_per_kwh=26.57),
+            Tariff(valid_from=date(2025, 1, 1), price_ct_per_kwh=35.71),
+        ]
+    )
+    app.dependency_overrides[dependencies.get_tariff_service] = lambda: TariffService(repository=repo)
+    yield repo
+    app.dependency_overrides = {}
+
+
+def test_list_tariffs_sorted_ascending(tariff_repo, auth_headers):
+    response = client.get("/api/tariffs", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {"valid_from": "2025-01-01", "price_ct_per_kwh": 35.71},
+        {"valid_from": "2026-03-04", "price_ct_per_kwh": 26.57},
+    ]
+
+
+def test_list_tariffs_empty(tariff_repo, auth_headers):
+    tariff_repo.tariffs = {}
+
+    response = client.get("/api/tariffs", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_create_tariff(tariff_repo, auth_headers):
+    response = client.post("/api/tariffs", json={"valid_from": "2027-01-01", "price_ct_per_kwh": 29.9}, headers=auth_headers)
+
+    assert response.status_code == 201
+    assert response.json() == {"valid_from": "2027-01-01", "price_ct_per_kwh": 29.9}
+    listed = client.get("/api/tariffs", headers=auth_headers).json()
+    assert listed[-1] == {"valid_from": "2027-01-01", "price_ct_per_kwh": 29.9}
+
+
+def test_create_tariff_existing_date_conflict(tariff_repo, auth_headers):
+    response = client.post("/api/tariffs", json={"valid_from": "2026-03-04", "price_ct_per_kwh": 30.0}, headers=auth_headers)
+
+    assert response.status_code == 409
+    assert tariff_repo.tariffs[date(2026, 3, 4)].price_ct_per_kwh == 26.57
+
+
+def test_update_past_tariff_price(tariff_repo, auth_headers):
+    response = client.put("/api/tariffs/2025-01-01", json={"price_ct_per_kwh": 35.5}, headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json() == {"valid_from": "2025-01-01", "price_ct_per_kwh": 35.5}
+    listed = client.get("/api/tariffs", headers=auth_headers).json()
+    assert listed[0] == {"valid_from": "2025-01-01", "price_ct_per_kwh": 35.5}
+
+
+def test_update_unknown_tariff_not_found(tariff_repo, auth_headers):
+    response = client.put("/api/tariffs/2024-06-01", json={"price_ct_per_kwh": 30.0}, headers=auth_headers)
+
+    assert response.status_code == 404
+    assert date(2024, 6, 1) not in tariff_repo.tariffs
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"valid_from": "2027-01-01", "price_ct_per_kwh": 0},
+        {"valid_from": "2027-01-01", "price_ct_per_kwh": -1.5},
+        {"valid_from": "2027-01-01", "price_ct_per_kwh": "abc"},
+        {"valid_from": "2027-01-01"},
+        {"valid_from": "2026-02-30", "price_ct_per_kwh": 29.9},
+    ],
+)
+def test_create_tariff_invalid_input(tariff_repo, auth_headers, body):
+    response = client.post("/api/tariffs", json=body, headers=auth_headers)
+
+    assert response.status_code == 422
+    assert len(tariff_repo.tariffs) == 2
+
+
+def test_update_tariff_invalid_input(tariff_repo, auth_headers):
+    assert client.put("/api/tariffs/2025-01-01", json={"price_ct_per_kwh": 0}, headers=auth_headers).status_code == 422
+    assert client.put("/api/tariffs/2026-02-30", json={"price_ct_per_kwh": 30.0}, headers=auth_headers).status_code == 422
+    assert tariff_repo.tariffs[date(2025, 1, 1)].price_ct_per_kwh == 35.71
+
+
+@pytest.mark.parametrize(
+    "method, url, body",
+    [
+        ("get", "/api/tariffs", None),
+        ("post", "/api/tariffs", {"valid_from": "2027-01-01", "price_ct_per_kwh": 29.9}),
+        ("put", "/api/tariffs/2025-01-01", {"price_ct_per_kwh": 35.5}),
+    ],
+)
+def test_tariff_endpoints_require_auth(tariff_repo, method, url, body):
+    response = client.request(method, url, json=body)
+
+    assert response.status_code == 401
+    assert tariff_repo.tariffs[date(2025, 1, 1)].price_ct_per_kwh == 35.71
+    assert date(2027, 1, 1) not in tariff_repo.tariffs
+
+
+def test_list_tariffs_storage_error(tariff_repo, auth_headers):
+    tariff_repo.fail = True
+
+    response = client.get("/api/tariffs", headers=auth_headers)
+
+    assert response.status_code == 503
+
+
+def test_create_tariff_storage_error(tariff_repo, auth_headers):
+    tariff_repo.fail = True
+
+    response = client.post("/api/tariffs", json={"valid_from": "2027-01-01", "price_ct_per_kwh": 29.9}, headers=auth_headers)
+
+    assert response.status_code == 503

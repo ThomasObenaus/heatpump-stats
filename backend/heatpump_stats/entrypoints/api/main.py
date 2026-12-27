@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, List, Optional
 from contextlib import asynccontextmanager
 
@@ -10,6 +10,8 @@ from heatpump_stats.entrypoints.api import schemas, security, dependencies
 from heatpump_stats.adapters.influxdb import InfluxDBAdapter
 from heatpump_stats.adapters.sqlite import SqliteAdapter
 from heatpump_stats.services.reporting import ReportingService
+from heatpump_stats.services.tariffs import TariffService
+from heatpump_stats.domain.tariff import Tariff, TariffAlreadyExistsError, TariffNotFoundError, TariffStorageError
 
 
 @asynccontextmanager
@@ -21,6 +23,7 @@ async def lifespan(app: FastAPI):
         org=settings.INFLUXDB_ORG,
         bucket_raw=settings.INFLUXDB_BUCKET_RAW,
         bucket_downsampled=settings.INFLUXDB_BUCKET_DOWNSAMPLED,
+        timezone_name=settings.TZ,
     )
     sqlite_adapter = SqliteAdapter(db_path=settings.SQLITE_DB_PATH)
 
@@ -28,6 +31,7 @@ async def lifespan(app: FastAPI):
         repository=influx_adapter,
         config_repository=sqlite_adapter,
     )
+    app.state.tariff_service = TariffService(repository=influx_adapter)
 
     yield
 
@@ -156,3 +160,43 @@ async def get_energy_stats(
         for d in data
     ]
     return schemas.EnergyStatsResponse(data=points)
+
+
+@app.get("/api/tariffs", response_model=List[schemas.TariffResponse])
+async def list_tariffs(
+    current_user: Annotated[schemas.User, Depends(dependencies.get_current_user)],
+    tariff_service: Annotated[TariffService, Depends(dependencies.get_tariff_service)],
+):
+    try:
+        return await tariff_service.list()
+    except TariffStorageError as e:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
+
+
+@app.post("/api/tariffs", response_model=schemas.TariffResponse, status_code=status.HTTP_201_CREATED)
+async def create_tariff(
+    request: schemas.CreateTariffRequest,
+    current_user: Annotated[schemas.User, Depends(dependencies.get_current_user)],
+    tariff_service: Annotated[TariffService, Depends(dependencies.get_tariff_service)],
+):
+    try:
+        return await tariff_service.add(Tariff(valid_from=request.valid_from, price_ct_per_kwh=request.price_ct_per_kwh))
+    except TariffAlreadyExistsError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    except TariffStorageError as e:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
+
+
+@app.put("/api/tariffs/{valid_from}", response_model=schemas.TariffResponse)
+async def update_tariff(
+    valid_from: date,
+    request: schemas.UpdateTariffRequest,
+    current_user: Annotated[schemas.User, Depends(dependencies.get_current_user)],
+    tariff_service: Annotated[TariffService, Depends(dependencies.get_tariff_service)],
+):
+    try:
+        return await tariff_service.update_price(valid_from, request.price_ct_per_kwh)
+    except TariffNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except TariffStorageError as e:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))

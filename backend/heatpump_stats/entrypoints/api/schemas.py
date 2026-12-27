@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Optional
 
 
@@ -93,3 +93,17 @@ class EnergyStatPoint(BaseModel):
 
 class EnergyStatsResponse(BaseModel):
     data: List[EnergyStatPoint]
+
+
+class TariffResponse(BaseModel):
+    valid_from: date
+    price_ct_per_kwh: float
+
+
+class CreateTariffRequest(BaseModel):
+    valid_from: date
+    price_ct_per_kwh: float = Field(gt=0, strict=True, allow_inf_nan=False)
+
+
+class UpdateTariffRequest(BaseModel):
+    price_ct_per_kwh: float = Field(gt=0, strict=True, allow_inf_nan=False)

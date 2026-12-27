@@ -2,6 +2,7 @@ from typing import Protocol, List, Optional
 from datetime import datetime
 from heatpump_stats.domain.metrics import HeatPumpData, PowerReading, SystemStatus, ChangelogEntry
 from heatpump_stats.domain.configuration import HeatPumpConfig
+from heatpump_stats.domain.tariff import Tariff
 
 
 class RepositoryPort(Protocol):
@@ -76,5 +77,21 @@ class ConfigRepositoryPort(Protocol):
     async def update_changelog_note(self, entry_id: int, note: str) -> bool:
         """
         Update the note/message of a changelog entry.
+        """
+        ...
+
+
+class TariffRepositoryPort(Protocol):
+    async def list_tariffs(self) -> List[Tariff]:
+        """
+        Retrieve all tariffs ordered by valid_from ascending.
+        Raises TariffStorageError if the store cannot be read.
+        """
+        ...
+
+    async def save_tariff(self, tariff: Tariff) -> None:
+        """
+        Store a tariff, replacing the price of an existing tariff with the same valid_from.
+        Raises TariffStorageError if the store cannot be written.
         """
         ...

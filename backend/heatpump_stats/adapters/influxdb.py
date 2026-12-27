@@ -1,21 +1,37 @@
 import logging
-from datetime import datetime
+from datetime import date, datetime, time, timezone
 from typing import List, Optional
+from zoneinfo import ZoneInfo
 from influxdb_client.client.influxdb_client_async import InfluxDBClientAsync
 from influxdb_client.client.write.point import Point
 
 from heatpump_stats.domain.metrics import HeatPumpData, PowerReading, SystemStatus, CircuitData
+from heatpump_stats.domain.tariff import Tariff, TariffStorageError
 
 logger = logging.getLogger(__name__)
 
+TARIFF_MEASUREMENT = "electricity_tariff"
+TARIFF_FIELD = "price_ct_per_kwh"
+# Without an explicit stop, range() ends at now() and future-dated tariffs would be invisible.
+TARIFF_RANGE_STOP = "2200-01-01T00:00:00Z"
+
 
 class InfluxDBAdapter:
-    def __init__(self, url: str, token: str, org: str, bucket_raw: str, bucket_downsampled: str):
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        org: str,
+        bucket_raw: str,
+        bucket_downsampled: str,
+        timezone_name: str = "UTC",
+    ):
         self.url = url
         self.token = token
         self.org = org
         self.bucket = bucket_raw
         self.bucket_downsampled = bucket_downsampled
+        self.tz = ZoneInfo(timezone_name)
         self._client = None
 
     @property
@@ -111,6 +127,40 @@ class InfluxDBAdapter:
             await write_api.write(bucket=self.bucket, record=points)
         except Exception as e:
             logger.error(f"Failed to write to InfluxDB: {e}")
+
+    def _tariff_timestamp(self, valid_from: date) -> datetime:
+        return datetime.combine(valid_from, time.min, tzinfo=self.tz).astimezone(timezone.utc)
+
+    async def list_tariffs(self) -> List[Tariff]:
+        query = f"""
+        from(bucket: "{self.bucket}")
+          |> range(start: 0, stop: {TARIFF_RANGE_STOP})
+          |> filter(fn: (r) => r["_measurement"] == "{TARIFF_MEASUREMENT}" and r["_field"] == "{TARIFF_FIELD}")
+          |> group()
+          |> sort(columns: ["_time"])
+        """
+        # Errors are raised instead of swallowed (unlike _query) so the API never reports an outage as "no tariffs".
+        try:
+            result = await self.client.query_api().query(query=query)
+        except Exception as e:
+            raise TariffStorageError(f"Failed to read tariffs from InfluxDB: {e}") from e
+
+        tariffs = [
+            Tariff(
+                valid_from=record.get_time().astimezone(self.tz).date(),
+                price_ct_per_kwh=record.get_value(),
+            )
+            for table in result
+            for record in table.records
+        ]
+        return sorted(tariffs, key=lambda t: t.valid_from)
+
+    async def save_tariff(self, tariff: Tariff) -> None:
+        p = Point(TARIFF_MEASUREMENT).time(self._tariff_timestamp(tariff.valid_from)).field(TARIFF_FIELD, float(tariff.price_ct_per_kwh))
+        try:
+            await self.client.write_api().write(bucket=self.bucket, record=[p])
+        except Exception as e:
+            raise TariffStorageError(f"Failed to write tariff to InfluxDB: {e}") from e
 
     async def get_heat_pump_history(self, start: datetime, end: datetime) -> List[HeatPumpData]:
         # 1. Fetch main heat pump data
