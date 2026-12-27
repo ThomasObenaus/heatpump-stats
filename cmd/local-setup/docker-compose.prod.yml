@@ -94,7 +94,7 @@ services:
       - "8081:80"
     restart: unless-stopped
 
-  # Daily InfluxDB backup (03:00, TZ) to the NAS share mounted at NAS_BACKUP_PATH on the Docker host.
+  # Weekly InfluxDB backup (Sunday 03:00, TZ) to the NAS share mounted at NAS_BACKUP_PATH on the Docker host.
   # The folder must contain the marker file .nas-backup-target (see Backup.md).
   # Trigger a run manually: docker exec influx-backup influx-backup.sh
   # Keep the inline script in sync with docker-compose.local.yml ("$$" escapes "$" for compose).
@@ -108,7 +108,7 @@ services:
       - ${NAS_BACKUP_PATH:-/mnt/nas-backup}:/backup
     environment:
       - TZ=${TZ:-Europe/Berlin}
-      - BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 3 * * *}
+      - BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 3 * * 0}
       - INFLUX_HOST=http://influxdb:8086
       - INFLUX_TOKEN=${INFLUXDB_TOKEN}
       - INFLUX_ORG=${INFLUXDB_ORG}

@@ -66,7 +66,7 @@ make docker.prod.down
 | SHELLY_POLL_INTERVAL        | Polling interval for Shelly data (seconds)                      | -             | collector                                   |
 | COLLECTOR_MODE              | Mode for the collector daemon                                   | -             | collector                                   |
 | NAS_BACKUP_PATH             | Folder on the Docker host where the NAS share is mounted        | `/mnt/nas-backup` | influx-backup (prod)                    |
-| BACKUP_SCHEDULE             | Cron expression for the backup                                  | `0 3 * * *`   | influx-backup                               |
+| BACKUP_SCHEDULE             | Cron expression for the backup                                  | `0 3 * * 0`   | influx-backup                               |
 | TZ                          | Timezone used for the backup schedule                           | Europe/Berlin | influx-backup                               |
 
 ### Local Setup
@@ -91,4 +91,4 @@ For the backup, the NAS share has to be made available on the Docker host first,
 
 ## Backup
 
-The daily InfluxDB backup to the NAS, its setup, restore and restore test are described in [Backup.md](Backup.md).
+The weekly InfluxDB backup to the NAS, its setup, restore and restore test are described in [Backup.md](Backup.md).

@@ -1,9 +1,9 @@
 # Backup
 
-The `influx-backup` service backs up the complete InfluxDB (all buckets, users and tokens) once per day at 03:00 (`TZ`) using `influx backup`.
+The `influx-backup` service backs up the complete InfluxDB (all buckets, users and tokens) once per week on Sunday at 03:00 (`TZ`, schedule configurable via `BACKUP_SCHEDULE`) using `influx backup`.
 
 - **Target**: In production the backup is written to the NAS share mounted at `NAS_BACKUP_PATH` on the Docker host, into `influxdb/latest/`. Every run replaces this folder, but only after the new backup has been completed.
-- **Monitoring**: After every successful backup a `backup_status` heartbeat is written to the raw bucket. The Grafana dashboard "System Health" shows the age of the last successful backup (green < 26 h, orange < 50 h, red otherwise). Failed runs are logged in the container log of `influx-backup`.
+- **Monitoring**: After every successful backup a `backup_status` heartbeat is written to the raw bucket. The Grafana dashboard "System Health" shows the age of the last successful backup (green < 7 d 2 h, orange < 14 d 2 h, red otherwise). Failed runs are logged in the container log of `influx-backup`.
 - **Mount guard**: A run only starts if the target folder contains the marker file `.nas-backup-target`. If the NAS share is not mounted, the run fails instead of filling the local disk, and the Grafana panel turns orange/red.
 - **Manual run**: `docker exec influx-backup influx-backup.sh`
 
@@ -56,7 +56,7 @@ docker compose -p local-setup exec influx-backup influx-backup.sh
 
 The backup is restored directly from the NAS share through the `influx-backup` container, which already has the share mounted at `/backup` and the InfluxDB token configured. `--full` restores all buckets, users and tokens, so afterwards the original `INFLUXDB_TOKEN` is valid again and the rest of the stack keeps working unchanged.
 
-1. Deploy the stack with the usual environment variables (on a new machine this creates a fresh, empty InfluxDB). Do this well before the next scheduled backup run (03:00): a run against the empty database would replace `influxdb/latest/` - in that case use the previous version from the NAS versioning.
+1. Deploy the stack with the usual environment variables (on a new machine this creates a fresh, empty InfluxDB). Do this well before the next scheduled backup run (Sunday 03:00): a run against the empty database would replace `influxdb/latest/` - in that case use the previous version from the NAS versioning.
 2. Stop the services that write into InfluxDB:
 
    ```bash
@@ -91,7 +91,7 @@ To restore an older version, copy it from the NAS versioning into a folder on th
    | RESTORE_BACKUP_DIR        | Backup folder below `NAS_BACKUP_PATH` to restore         | `influxdb/latest` |
    | RESTORE_TEST_GRAFANA_PORT | Host port of the test Grafana                            | `3001`            |
 
-3. Deploy the stack, but not around 03:00, when the nightly backup replaces `influxdb/latest/`.
+3. Deploy the stack, but not on Sunday around 03:00, when the weekly backup replaces `influxdb/latest/`.
 4. Check the log of the one-shot container `restore-test-restore` (`docker logs restore-test-restore`). It ends with `RESTORE OK` and shows the buckets, the number of points in the raw bucket and the newest data point per measurement.
 5. Open the test Grafana at `http://<docker-host-ip>:3001` (`http://192.168.1.141:3001`) and compare the dashboards with production: the history must be complete up to the backup time. The "Last Successful Backup" panel shows the age of the backup _before_ the restored one, because a backup never contains its own heartbeat.
 6. Delete the stack in Portainer, including its volumes.
