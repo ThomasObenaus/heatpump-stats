@@ -87,82 +87,8 @@ For portainer one can directly use the [cmd/local-setup/docker-compose.prod.yml]
 And provide the environment variables in the "Env" section.
 ![portainer-env.png](./doc/portainer_env_vars.png)
 
-For the backup, the NAS share has to be made available on the Docker host first, see [Backup](#backup).
+For the backup, the NAS share has to be made available on the Docker host first, see [Backup.md](Backup.md).
 
 ## Backup
 
-The `influx-backup` service backs up the complete InfluxDB (all buckets, users and tokens) once per day at 03:00 (`TZ`) using `influx backup`.
-
-- **Target**: In production the backup is written to the NAS share mounted at `NAS_BACKUP_PATH` on the Docker host, into `influxdb/latest/`. Every run replaces this folder, but only after the new backup has been completed.
-- **Monitoring**: After every successful backup a `backup_status` heartbeat is written to the raw bucket. The Grafana dashboard "System Health" shows the age of the last successful backup (green < 26 h, orange < 50 h, red otherwise). Failed runs are logged in the container log of `influx-backup`.
-- **Mount guard**: A run only starts if the target folder contains the marker file `.nas-backup-target`. If the NAS share is not mounted, the run fails instead of filling the local disk, and the Grafana panel turns orange/red.
-- **Manual run**: `docker exec influx-backup influx-backup.sh`
-
-### Prerequisites (production)
-
-The stack runs in an unprivileged Proxmox LXC container, which is not allowed to mount SMB/CIFS shares itself (`mount error(1): Operation not permitted`). Therefore the Proxmox host mounts the share and passes it into the container:
-
-```text
-NAS --cifs--> Proxmox host /mnt/nas-heatpump --mp0--> LXC /mnt/nas-backup --bind--> influx-backup /backup
-```
-
-1. On the NAS, create the target folder and a dedicated backup user with read/write access to it.
-2. On the **Proxmox host** (as root), mount the share. `uid=100000,gid=100000` maps the files to root inside the unprivileged container:
-
-   ```bash
-   apt install cifs-utils
-   # credentials file with two lines: username=<nas-user> and password=<nas-password>
-   nano /root/.smbcredentials-heatpump && chmod 600 /root/.smbcredentials-heatpump
-   mkdir -p /mnt/nas-heatpump
-   echo '//<nas-ip>/<share>/<folder> /mnt/nas-heatpump cifs credentials=/root/.smbcredentials-heatpump,uid=100000,gid=100000,file_mode=0600,dir_mode=0700,vers=3.1.1,sec=ntlmssp,_netdev,nofail 0 0' >> /etc/fstab
-   systemctl daemon-reload && mount /mnt/nas-heatpump
-   touch /mnt/nas-heatpump/.nas-backup-target
-   ```
-
-3. Still on the Proxmox host, add the folder as mount point to the LXC container running Docker and restart it:
-
-   ```bash
-   pct set <CTID> -mp0 /mnt/nas-heatpump,mp=/mnt/nas-backup
-   pct reboot <CTID>
-   ```
-
-   Inside the container, `ls -a /mnt/nas-backup` must now show `.nas-backup-target`.
-4. If the folder inside the container is not `/mnt/nas-backup`, set `NAS_BACKUP_PATH` in the Portainer stack accordingly.
-5. Schedule the NAS snapshot/versioning after the backup (e.g. 04:00), so each snapshot captures the latest backup.
-
-If the NAS was not reachable when the Proxmox host booted, the share is missing (the panel turns orange/red and the log reports the missing marker). Mount it on the host with `mount /mnt/nas-heatpump` and restart the LXC container, because mounts made after the container start are not visible inside it.
-
-### Local testing
-
-In the local setup the service is opt-in and writes to `cmd/local-setup/.backup-target` instead of the NAS:
-
-```bash
-docker compose --env-file ./cmd/local-setup/.env.docker -f ./cmd/local-setup/docker-compose.local.yml --profile backup up -d influx-backup
-docker compose -p local-setup exec influx-backup touch /backup/.nas-backup-target  # once
-docker compose -p local-setup exec influx-backup influx-backup.sh
-```
-
-### Restore
-
-The backup is restored directly from the NAS share through the `influx-backup` container, which already has the share mounted at `/backup` and the InfluxDB token configured. `--full` restores all buckets, users and tokens, so afterwards the original `INFLUXDB_TOKEN` is valid again and the rest of the stack keeps working unchanged.
-
-1. Deploy the stack with the usual environment variables (on a new machine this creates a fresh, empty InfluxDB). Do this well before the next scheduled backup run (03:00): a run against the empty database would replace `influxdb/latest/` - in that case use the previous version from the NAS versioning.
-2. Stop the services that write into InfluxDB:
-
-   ```bash
-   docker stop heatpump-collector heatpump-backend
-   ```
-
-3. Restore the backup (this overwrites the data in the running InfluxDB):
-
-   ```bash
-   docker exec influx-backup sh -c '. /etc/influx-backup.env && influx restore --full /backup/influxdb/latest'
-   ```
-
-4. Start the services again and check the dashboards:
-
-   ```bash
-   docker start heatpump-backend heatpump-collector
-   ```
-
-To restore an older version, copy it from the NAS versioning into a folder on the share (e.g. `influxdb/restore/`) and use that path in step 3.
+The daily InfluxDB backup to the NAS, its setup, restore and restore test are described in [Backup.md](Backup.md).

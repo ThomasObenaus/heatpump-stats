@@ -1,0 +1,85 @@
+## Restore test: restores the latest InfluxDB backup from the NAS into an isolated InfluxDB
+## and shows it in Grafana, without touching the production stack.
+## Deploy as a separate Portainer stack on the same Docker host, delete it (incl. volumes) afterwards.
+## See Backup.md "Restore test".
+
+name: heatpump-restore-test
+
+services:
+  influxdb:
+    image: influxdb:2.7
+    container_name: restore-test-influxdb
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+      - influxdb_config:/etc/influxdb2
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=${INFLUXDB_ADMIN_USER:-admin}
+      - DOCKER_INFLUXDB_INIT_PASSWORD=${INFLUXDB_ADMIN_PASSWORD}
+      - DOCKER_INFLUXDB_INIT_ORG=${INFLUXDB_ORG}
+      - DOCKER_INFLUXDB_INIT_BUCKET=${INFLUXDB_BUCKET_RAW}
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUXDB_TOKEN}
+    restart: unless-stopped
+
+  # One-shot job: waits for InfluxDB, restores the backup, prints a summary and exits.
+  restore:
+    image: influxdb:2.7-alpine
+    container_name: restore-test-restore
+    depends_on:
+      - influxdb
+    volumes:
+      # read-only: the test can never modify the backup
+      - ${NAS_BACKUP_PATH:-/mnt/nas-backup}:/backup:ro
+    environment:
+      - INFLUX_HOST=http://influxdb:8086
+      - INFLUX_TOKEN=${INFLUXDB_TOKEN}
+      - INFLUX_ORG=${INFLUXDB_ORG}
+      - INFLUXDB_BUCKET_RAW=${INFLUXDB_BUCKET_RAW}
+      - RESTORE_DIR=/backup/${RESTORE_BACKUP_DIR:-influxdb/latest}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -u
+        ls "$$RESTORE_DIR"/*.manifest > /dev/null 2>&1 || { echo "ERROR: no backup (*.manifest) found in $$RESTORE_DIR"; exit 1; }
+        echo "backup: $$(ls "$$RESTORE_DIR"/*.manifest)"
+
+        # the initial setup runs on an internal port, so 8086 answers only once the setup is finished
+        echo "waiting for InfluxDB ..."
+        i=0
+        until influx bucket list > /dev/null 2>&1; do
+          i=$$((i + 1))
+          [ $$i -ge 120 ] && { echo "ERROR: InfluxDB not ready after 120 s"; exit 1; }
+          sleep 1
+        done
+
+        echo "restoring ..."
+        # --full refuses an org filter, and the influx CLI treats INFLUX_ORG as one
+        (unset INFLUX_ORG; influx restore --full "$$RESTORE_DIR") || { echo "ERROR: restore failed"; exit 1; }
+
+        echo "--- buckets"
+        influx bucket list
+        echo "--- points in $$INFLUXDB_BUCKET_RAW"
+        influx query "from(bucket: \"$$INFLUXDB_BUCKET_RAW\") |> range(start: 0) |> group() |> count()"
+        echo "--- newest data per measurement"
+        influx query "from(bucket: \"$$INFLUXDB_BUCKET_RAW\") |> range(start: 0) |> keep(columns: [\"_measurement\", \"_time\"]) |> group(columns: [\"_measurement\"]) |> max(column: \"_time\")"
+        echo "RESTORE OK"
+    restart: "no"
+
+  grafana:
+    image: docker.io/thobe/heatpump-stats-grafana:latest
+    container_name: restore-test-grafana
+    depends_on:
+      - influxdb
+    ports:
+      - "${RESTORE_TEST_GRAFANA_PORT:-3001}:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - INFLUXDB_ORG=${INFLUXDB_ORG}
+      - INFLUXDB_BUCKET_RAW=${INFLUXDB_BUCKET_RAW}
+      - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
+    restart: unless-stopped
+
+volumes:
+  influxdb_data:
+  influxdb_config:
