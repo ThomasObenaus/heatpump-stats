@@ -61,6 +61,8 @@ Per run:
 
 The two-rename swap keeps the window without a complete backup minimal and never mixes files of two runs (`influx backup` produces timestamped file names, so writing into the same directory would accumulate files). If the script dies between the renames, the next run self-heals; `.previous` still holds the old backup.
 
+Directories are removed with a retry loop (up to 5 × `rm -rf`, 1 s apart): over SMB, a single `rm -rf` skips entries in folders with more than ~40 files (directory enumeration continues incorrectly after deletions), leaving a non-empty folder (observed in production with 58 files, reproduced locally with Samba). A failed cleanup before the backup aborts the run; a failed cleanup of `.previous` after a successful swap only logs a warning and is retried on the next run.
+
 ### D5: Heartbeat as an InfluxDB point in the raw bucket
 After the swap: `influx write --bucket $INFLUXDB_BUCKET_RAW` with line protocol
 `backup_status,target=nas success=1i,size_bytes=<du -sb>i,duration_s=<n>i` (timestamp = now).
