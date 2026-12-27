@@ -202,7 +202,7 @@
     {
       "gridPos": { "h": 4, "w": 6, "x": 0, "y": 12 },
       "id": 6,
-      "description": "Age of the last successful InfluxDB backup (heartbeat written by the influx-backup service). Green < 26 h, orange < 50 h, red otherwise.",
+      "description": "Age of the last successful InfluxDB backup (heartbeat written by the influx-backup service). Weekly backup: green < 7 d 2 h, orange < 14 d 2 h (one run missed), red otherwise.",
       "options": {
         "colorMode": "background",
         "graphMode": "none",
@@ -235,8 +235,8 @@
             "mode": "absolute",
             "steps": [
               { "color": "green", "value": null },
-              { "color": "orange", "value": 93600 },
-              { "color": "red", "value": 180000 }
+              { "color": "orange", "value": 612000 },
+              { "color": "red", "value": 1216800 }
             ]
           }
         },

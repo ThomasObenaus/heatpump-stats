@@ -6,17 +6,17 @@ Protects the collected heat pump and power meter metrics against data loss by re
 
 ## Requirements
 
-### Requirement: Scheduled daily backup
-The system SHALL create a full backup of the InfluxDB metric data once per day at 03:00 local time (`TZ`), without stopping or interrupting metric collection.
+### Requirement: Scheduled weekly backup
+The system SHALL create a full backup of the InfluxDB metric data once per week on Sunday at 03:00 local time (`TZ`), without stopping or interrupting metric collection.
 
 #### Scenario: Backup runs on schedule
-- **WHEN** the stack is running and the local time reaches 03:00
+- **WHEN** the stack is running and the local time reaches Sunday 03:00
 - **THEN** a full InfluxDB backup is created
 - **AND** the collector keeps writing metrics during the backup
 
 #### Scenario: Stack restarted before schedule
-- **GIVEN** the backup service was restarted at 02:00
-- **WHEN** the local time reaches 03:00
+- **GIVEN** the backup service was restarted on Sunday at 02:00
+- **WHEN** the local time reaches Sunday 03:00
 - **THEN** the backup runs as scheduled
 
 ### Requirement: Backup stored on network share
@@ -65,18 +65,18 @@ After every successful backup, the system SHALL record a heartbeat data point in
 - **THEN** no heartbeat data point is written
 
 ### Requirement: Backup age visible in Grafana
-The provisioned "System Health" Grafana dashboard SHALL show the age of the last successful backup, colored green when younger than 26 hours, orange when younger than 50 hours, and red otherwise.
+The provisioned "System Health" Grafana dashboard SHALL show the age of the last successful backup, colored green when younger than 7 days and 2 hours, orange when younger than 14 days and 2 hours, and red otherwise.
 
 #### Scenario: Recent backup
 - **WHEN** the last successful backup finished 5 hours ago
 - **THEN** the panel shows an age of about 5 hours in green
 
 #### Scenario: One backup missed
-- **WHEN** the last successful backup finished 30 hours ago
+- **WHEN** the last successful backup finished 9 days ago
 - **THEN** the panel shows the age in orange
 
 #### Scenario: Backups failing or never run
-- **WHEN** the last successful backup is older than 50 hours or no heartbeat exists
+- **WHEN** the last successful backup is older than 14 days and 2 hours or no heartbeat exists
 - **THEN** the panel is shown in red
 
 ### Requirement: Restorable backup

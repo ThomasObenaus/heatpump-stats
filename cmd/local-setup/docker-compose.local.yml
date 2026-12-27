@@ -98,7 +98,7 @@ services:
       - INFLUXDB_BUCKET_RAW=${INFLUXDB_BUCKET_RAW}
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
 
-  # Daily InfluxDB backup. Opt-in for local testing: docker compose --profile backup up -d
+  # Weekly InfluxDB backup (Sunday 03:00, TZ). Opt-in for local testing: docker compose --profile backup up -d
   # Writes to ./.backup-target instead of the NAS share used in production.
   # Trigger a run manually: docker compose exec influx-backup influx-backup.sh
   # Keep the inline script in sync with docker-compose.prod.yml ("$$" escapes "$" for compose).
@@ -112,7 +112,7 @@ services:
       - ./.backup-target:/backup
     environment:
       - TZ=${TZ:-Europe/Berlin}
-      - BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 3 * * *}
+      - BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 3 * * 0}
       - INFLUX_HOST=http://influxdb:8086
       - INFLUX_TOKEN=${INFLUXDB_TOKEN}
       - INFLUX_ORG=${INFLUXDB_ORG}
