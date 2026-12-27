@@ -36,6 +36,7 @@ NAS --cifs--> Proxmox host /mnt/nas-heatpump --mp0--> LXC /mnt/nas-backup --bind
    ```
 
    Inside the container, `ls -a /mnt/nas-backup` must now show `.nas-backup-target`.
+
 4. If the folder inside the container is not `/mnt/nas-backup`, set `NAS_BACKUP_PATH` in the Portainer stack accordingly.
 5. Schedule the NAS snapshot/versioning after the backup (e.g. 04:00), so each snapshot captures the latest backup.
 
@@ -81,8 +82,8 @@ To restore an older version, copy it from the NAS versioning into a folder on th
 [docker-compose.restore-test.yml](cmd/local-setup/docker-compose.restore-test.yml) restores the latest backup into an isolated InfluxDB and shows it in Grafana, without touching the production stack. It mounts the NAS folder read-only, uses its own containers and volumes, and runs no collector or backup service.
 
 1. In Portainer, create a new stack named `heatpump-restore-test`) on the same Docker host as production, using `docker-compose.restore-test.yml` as stack file.
-2. Set the same environment variables as for the production stack: `INFLUXDB_ADMIN_PASSWORD`, `INFLUXDB_TOKEN`, `INFLUXDB_ORG`, `INFLUXDB_BUCKET_RAW`,`GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD`. 
-Optional:
+2. Set the same environment variables as for the production stack: `INFLUXDB_ADMIN_PASSWORD`, `INFLUXDB_TOKEN`, `INFLUXDB_ORG`, `INFLUXDB_BUCKET_RAW`,`GRAFANA_ADMIN_USER=admin`, `GRAFANA_ADMIN_PASSWORD=admin` .
+   Optional:
 
    | EnvVar                    | Description                                              | Default           |
    | ------------------------- | -------------------------------------------------------- | ----------------- |
@@ -92,7 +93,7 @@ Optional:
 
 3. Deploy the stack, but not around 03:00, when the nightly backup replaces `influxdb/latest/`.
 4. Check the log of the one-shot container `restore-test-restore` (`docker logs restore-test-restore`). It ends with `RESTORE OK` and shows the buckets, the number of points in the raw bucket and the newest data point per measurement.
-5. Open the test Grafana at `http://<docker-host>:3001` and compare the dashboards with production: the history must be complete up to the backup time. The "Last Successful Backup" panel shows the age of the backup *before* the restored one, because a backup never contains its own heartbeat.
+5. Open the test Grafana at `http://<docker-host-ip>:3001` (`http://192.168.1.141:3001`) and compare the dashboards with production: the history must be complete up to the backup time. The "Last Successful Backup" panel shows the age of the backup _before_ the restored one, because a backup never contains its own heartbeat.
 6. Delete the stack in Portainer, including its volumes.
 
 To test an older version, copy it from the NAS versioning into a folder on the share (e.g. `influxdb/restore/`) and set `RESTORE_BACKUP_DIR=influxdb/restore`.
