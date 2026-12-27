@@ -7,6 +7,7 @@
 - [x] 1.3 Verify failure handling: stop `influxdb`, run the script manually, and confirm it exits non-zero, logs the error to the container log, and leaves `latest/` unchanged.
 - [x] 1.4 Verify scheduling and timezone: check `date` inside the container honours `TZ`; if `tzdata` is missing, apply the mitigation from design (mount `/etc/localtime:ro`) and confirm cron would fire at 03:00 local time (e.g. temporarily set the crontab to the next minute and observe a run in `docker logs`).
 - [x] 1.5 Guard against a missing NAS mount: the script fails before writing anything unless `/backup/.nas-backup-target` exists (design D3a). Verify: without the marker a run exits non-zero, logs the reason, writes no files and no heartbeat; with the marker it succeeds.
+- [x] 1.6 Make directory cleanup robust on SMB shares: retry `rm -rf` until the folder is gone, since a single `rm -rf` skips entries in larger folders over SMB (design D4). Verify: against an SMB share seeded with 60-file `latest/` and `.previous/` folders, a run leaves only `latest/` with exactly one timestamp.
 
 ## 2. Heartbeat and Grafana panel
 
@@ -24,4 +25,4 @@
 
 ## 5. Rollout verification
 
-- [ ] 5.1 Deploy to production per the design's migration plan (Proxmox host mount + `mp0` + marker file, rebuild/push the Grafana image via `make docker.build docker.push`, redeploy the stack). Verify: a manual `docker exec influx-backup influx-backup.sh` creates `influxdb/latest/` on the NAS and the Grafana panel turns green; after the next 03:00 the panel shows an age < 24 h.
+- [x] 5.1 Deploy to production per the design's migration plan (Proxmox host mount + `mp0` + marker file, rebuild/push the Grafana image via `make docker.build docker.push`, redeploy the stack). Verify: a manual `docker exec influx-backup influx-backup.sh` creates `influxdb/latest/` on the NAS and the Grafana panel turns green; after the next 03:00 the panel shows an age < 24 h.
