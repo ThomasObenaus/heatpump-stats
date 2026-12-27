@@ -201,7 +201,7 @@ Should always be lower than supply temperature when the compressor is running.`}
         <StatusWidget
           title="Brine ΔT"
           value={
-            hp?.primary_supply_temp !== undefined && hp?.primary_return_temp !== undefined
+            hp?.primary_supply_temp != null && hp?.primary_return_temp != null
               ? (hp.primary_supply_temp - hp.primary_return_temp).toFixed(1)
               : undefined
           }
@@ -219,7 +219,7 @@ Higher ΔT = more heat extracted from ground per cycle.`}
         />
         <StatusWidget
           title="Brine Pump"
-          value={hp?.primary_pump_rotation !== undefined ? hp.primary_pump_rotation.toFixed(0) : undefined}
+          value={hp?.primary_pump_rotation != null ? hp.primary_pump_rotation.toFixed(0) : undefined}
           unit="%"
           color="green"
           subtext="Rotation speed"
@@ -273,7 +273,7 @@ Lower return temps generally indicate efficient heat transfer in the building.`}
         <StatusWidget
           title="Secondary ΔT"
           value={
-            hp?.secondary_supply_temp !== undefined && hp?.return_temperature !== undefined
+            hp?.secondary_supply_temp != null && hp?.return_temperature != null
               ? (hp.secondary_supply_temp - hp.return_temperature).toFixed(1)
               : undefined
           }
